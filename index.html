@@ -759,11 +759,6 @@
       return pins.filter(p => p.standing).length;
     }
 
-    function updateHUD() {
-      powerEl.textContent = `파워: ${power.toFixed(0)}%`;
-      spinEl.textContent = `스핀: ${spin.toFixed(0)}`;
-    }
-
     function launchBall() {
       if (phase !== 'AIM') return;
       phase = 'ROLLING';
