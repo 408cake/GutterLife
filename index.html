@@ -16,31 +16,12 @@
       width: 100vw;
       height: 100vh;
     }
-    #hud {
+    #scoreboard {
       position: fixed;
       top: 16px;
       left: 16px;
-      background: rgba(13, 17, 23, 0.72);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      border-radius: 8px;
-      padding: 8px 14px;
-      min-width: 146px;
-      pointer-events: none;
-      backdrop-filter: blur(4px);
-    }
-    #hud p {
-      margin: 2px 0;
-      font-size: 13px;
-      font-weight: bold;
-      line-height: 1.4;
-      color: #ffd166;
-    }
-    #scoreboard {
-      position: fixed;
-      top: 86px;
-      left: 16px;
       width: 174px;
-      max-height: calc(100vh - 102px);
+      max-height: calc(100vh - 32px);
       display: flex;
       flex-direction: column;
       background: rgba(13, 17, 23, 0.78);
@@ -607,8 +588,8 @@
     let aimX = 0;
     let lastAimX = null;
     let aimAngle = 6;
-    let spin = 70;
-    let power = 10;
+    let spin = 0;
+    let power = 0;
     let throwNum = 1;
     let standingBeforeThrow = 10;
     let totalScore = 0;
@@ -621,8 +602,6 @@
     let neonMode = false;
     const keys = {};
 
-    const powerEl = document.getElementById('powerText');
-    const spinEl = document.getElementById('spinText');
     const totalScoreValEl = document.getElementById('totalScoreVal');
     const frameCountValEl = document.getElementById('frameCountVal');
     const frameListEl = document.getElementById('frameList');
@@ -722,7 +701,10 @@
       lastAimX = nextX;
     }
 
+    // 매 투구 준비 시 공 위치 및 파워/스핀 0으로 초기화
     function resetBallToAim() {
+      power = 0;
+      spin = -30;
       ball.x = aimX;
       ball.y = BALL_RADIUS;
       ball.z = START_Z;
@@ -775,7 +757,6 @@
       if (e.code === 'Digit2') camMode = 2;
       if (e.code === 'KeyL') neonMode = !neonMode;
       if (e.code === 'KeyM' && !e.repeat) toggleBgm();
-      updateHUD();
     });
     window.addEventListener('keyup', e => { keys[e.code] = false; });
 
@@ -792,11 +773,10 @@
         if (keys['KeyQ']) aimAngle = Math.max(-20, aimAngle - 35 * dt);
         if (keys['KeyE']) aimAngle = Math.min(20, aimAngle + 35 * dt);
         if (keys['ArrowUp'] || keys['KeyW']) power = Math.min(100, power + 45 * dt);
-        if (keys['ArrowDown'] || keys['KeyS']) power = Math.max(40, power - 45 * dt);
+        if (keys['ArrowDown'] || keys['KeyS']) power = Math.max(0, power - 45 * dt);
         if (keys['KeyZ']) spin = Math.max(-100, spin - 80 * dt);
         if (keys['KeyC']) spin = Math.min(100, spin + 80 * dt);
         ball.x = aimX;
-        updateHUD();
       }
 
       if (phase === 'ROLLING') {
@@ -1066,7 +1046,6 @@
     buildScoreboard500();
     setNewRandomStart();
     resetBallToAim();
-    updateHUD();
     requestAnimationFrame(loop);
   </script>
 </body>
