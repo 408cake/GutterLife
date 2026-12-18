@@ -1,0 +1,1083 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>Second Chance Bowling - WebGL Term Project</title>
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: #0d1117;
+      font-family: 'Malgun Gothic', sans-serif;
+      color: #f0f6fc;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+    #hud {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      background: rgba(13, 17, 23, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 8px;
+      padding: 8px 14px;
+      min-width: 146px;
+      pointer-events: none;
+      backdrop-filter: blur(4px);
+    }
+    #hud p {
+      margin: 2px 0;
+      font-size: 13px;
+      font-weight: bold;
+      line-height: 1.4;
+      color: #ffd166;
+    }
+    #scoreboard {
+      position: fixed;
+      top: 86px;
+      left: 16px;
+      width: 174px;
+      max-height: calc(100vh - 102px);
+      display: flex;
+      flex-direction: column;
+      background: rgba(13, 17, 23, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 10px;
+      padding: 8px;
+      box-sizing: border-box;
+      pointer-events: auto;
+      backdrop-filter: blur(4px);
+    }
+    .score-summary-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 4px 6px;
+      margin-bottom: 6px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.06);
+      font-size: 12px;
+      flex-shrink: 0;
+    }
+    .score-summary-row .label {
+      color: #94a3b8;
+    }
+    .score-summary-row .val {
+      font-weight: bold;
+      color: #ffd166;
+    }
+    .frame-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+    .frame-list::-webkit-scrollbar {
+      width: 5px;
+    }
+    .frame-list::-webkit-scrollbar-track {
+      background: rgba(255, 255, 255, 0.04);
+      border-radius: 4px;
+    }
+    .frame-list::-webkit-scrollbar-thumb {
+      background: rgba(255, 209, 102, 0.45);
+      border-radius: 4px;
+    }
+    .frame-row {
+      display: grid;
+      grid-template-columns: 38px 1fr 40px;
+      align-items: center;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 6px;
+      overflow: hidden;
+      font-size: 11px;
+      background: rgba(255, 255, 255, 0.03);
+      flex-shrink: 0;
+    }
+    .frame-row.active {
+      border-color: #ffd166;
+      background: rgba(255, 209, 102, 0.14);
+    }
+    .frame-num {
+      background: rgba(255, 255, 255, 0.08);
+      color: #94a3b8;
+      text-align: center;
+      padding: 4px 0;
+    }
+    .frame-rolls {
+      display: flex;
+      text-align: center;
+      font-weight: bold;
+    }
+    .frame-rolls span {
+      flex: 1;
+      padding: 4px 0;
+    }
+    .frame-rolls span:last-child {
+      border-left: 1px solid rgba(255, 255, 255, 0.12);
+      color: #ffd166;
+    }
+    .frame-total {
+      text-align: center;
+      color: #e2e8f0;
+      border-left: 1px solid rgba(255, 255, 255, 0.12);
+      padding: 4px 0;
+    }
+    #controls {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      background: rgba(13, 17, 23, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 12px;
+      line-height: 1.55;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="glcanvas"></canvas>
+
+  <audio id="bgm" src="thats_life.mp3" loop></audio>
+
+  <div id="hud">
+    <p id="powerText">파워: 30%</p>
+    <p id="spinText">스핀: -40</p>
+  </div>
+
+  <div id="scoreboard">
+    <div class="score-summary-row">
+      <span class="label">TOTAL</span>
+      <span class="val" id="totalScoreVal">0</span>
+    </div>
+    <div class="score-summary-row">
+      <span class="label">FRAME</span>
+      <span class="val" id="frameCountVal">1 / 500</span>
+    </div>
+    <div class="frame-list" id="frameList"></div>
+  </div>
+
+  <div id="controls">
+    <b>조작법</b><br/>
+    ←/→ (A/D) : 위치 이동<br/>
+    Q / E : 투구 각도 조절<br/>
+    ↑/↓ (W/S) : 파워 조절<br/>
+    Z / C : 스핀(훅) 조절<br/>
+    Space : 투구<br/>
+    1 / 2 : 시점 전환 (기본 / 공 왼쪽 밀착)<br/>
+    L : 일반 / 네온 조명<br/>
+    M : 배경음악 ON / OFF
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. WebGL 초기화 및 셰이더 (Phong Lighting + Texture Sampling)
+    // =========================================================================
+    const canvas = document.getElementById('glcanvas');
+    const gl = canvas.getContext('webgl');
+    if (!gl) alert('WebGL을 지원하지 않는 브라우저입니다.');
+
+    const vsSource = `
+      attribute vec3 aPosition;
+      attribute vec3 aNormal;
+      attribute vec2 aTexCoord;
+
+      uniform mat4 uModel;
+      uniform mat4 uView;
+      uniform mat4 uProjection;
+      uniform mat3 uNormalMatrix;
+
+      varying vec3 vWorldPos;
+      varying vec3 vNormal;
+      varying vec2 vTexCoord;
+
+      void main() {
+        vec4 worldPos = uModel * vec4(aPosition, 1.0);
+        vWorldPos = worldPos.xyz;
+        vNormal = normalize(uNormalMatrix * aNormal);
+        vTexCoord = aTexCoord;
+        gl_Position = uProjection * uView * worldPos;
+      }
+    `;
+
+    const fsSource = `
+      precision mediump float;
+
+      varying vec3 vWorldPos;
+      varying vec3 vNormal;
+      varying vec2 vTexCoord;
+
+      uniform vec3 uColor;
+      uniform vec3 uLightPos;
+      uniform vec3 uLightColor;
+      uniform vec3 uAmbientColor;
+      uniform vec3 uViewPos;
+      uniform float uShininess;
+      uniform float uSpecularStrength;
+      uniform bool uUseTexture;
+      uniform sampler2D uSampler;
+
+      void main() {
+        vec3 baseColor = uUseTexture ? texture2D(uSampler, vTexCoord).rgb * uColor : uColor;
+        vec3 N = normalize(vNormal);
+        vec3 L = normalize(uLightPos - vWorldPos);
+        vec3 V = normalize(uViewPos - vWorldPos);
+        vec3 R = reflect(-L, N);
+
+        float diff = max(dot(N, L), 0.0);
+        float spec = pow(max(dot(V, R), 0.0), uShininess);
+
+        vec3 ambient = uAmbientColor * baseColor;
+        vec3 diffuse = uLightColor * diff * baseColor;
+        vec3 specular = uLightColor * spec * uSpecularStrength;
+
+        gl_FragColor = vec4(ambient + diffuse + specular, 1.0);
+      }
+    `;
+
+    function compileShader(type, src) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        console.error(gl.getShaderInfoLog(s));
+      }
+      return s;
+    }
+
+    const program = gl.createProgram();
+    gl.attachShader(program, compileShader(gl.VERTEX_SHADER, vsSource));
+    gl.attachShader(program, compileShader(gl.FRAGMENT_SHADER, fsSource));
+    gl.linkProgram(program);
+    gl.useProgram(program);
+
+    const loc = {
+      aPosition: gl.getAttribLocation(program, 'aPosition'),
+      aNormal: gl.getAttribLocation(program, 'aNormal'),
+      aTexCoord: gl.getAttribLocation(program, 'aTexCoord'),
+      uModel: gl.getUniformLocation(program, 'uModel'),
+      uView: gl.getUniformLocation(program, 'uView'),
+      uProjection: gl.getUniformLocation(program, 'uProjection'),
+      uNormalMatrix: gl.getUniformLocation(program, 'uNormalMatrix'),
+      uColor: gl.getUniformLocation(program, 'uColor'),
+      uLightPos: gl.getUniformLocation(program, 'uLightPos'),
+      uLightColor: gl.getUniformLocation(program, 'uLightColor'),
+      uAmbientColor: gl.getUniformLocation(program, 'uAmbientColor'),
+      uViewPos: gl.getUniformLocation(program, 'uViewPos'),
+      uShininess: gl.getUniformLocation(program, 'uShininess'),
+      uSpecularStrength: gl.getUniformLocation(program, 'uSpecularStrength'),
+      uUseTexture: gl.getUniformLocation(program, 'uUseTexture'),
+      uSampler: gl.getUniformLocation(program, 'uSampler'),
+    };
+
+    // =========================================================================
+    // 2. 행렬 수학 유틸 (외부 라이브러리 없이 직접 구현)
+    // =========================================================================
+    function identity() {
+      return new Float32Array([
+        1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1
+      ]);
+    }
+    function multiply(a, b) {
+      const out = new Float32Array(16);
+      for (let i = 0; i < 4; i++) {
+        for (let j = 0; j < 4; j++) {
+          out[j*4 + i] =
+            a[0*4 + i]*b[j*4 + 0] +
+            a[1*4 + i]*b[j*4 + 1] +
+            a[2*4 + i]*b[j*4 + 2] +
+            a[3*4 + i]*b[j*4 + 3];
+        }
+      }
+      return out;
+    }
+    function translate(m, x, y, z) {
+      const t = identity();
+      t[12] = x; t[13] = y; t[14] = z;
+      return multiply(m, t);
+    }
+    function scale(m, x, y, z) {
+      const s = identity();
+      s[0] = x; s[5] = y; s[10] = z;
+      return multiply(m, s);
+    }
+    function rotateX(m, rad) {
+      const c = Math.cos(rad), s = Math.sin(rad);
+      const r = new Float32Array([1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]);
+      return multiply(m, r);
+    }
+    function rotateY(m, rad) {
+      const c = Math.cos(rad), s = Math.sin(rad);
+      const r = new Float32Array([c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1]);
+      return multiply(m, r);
+    }
+    function rotateZ(m, rad) {
+      const c = Math.cos(rad), s = Math.sin(rad);
+      const r = new Float32Array([c,s,0,0, -s,c,0,0, 0,0,1,0, 0,0,0,1]);
+      return multiply(m, r);
+    }
+    function perspective(fovy, aspect, near, far) {
+      const f = 1.0 / Math.tan(fovy / 2);
+      const nf = 1 / (near - far);
+      return new Float32Array([
+        f / aspect, 0, 0, 0,
+        0, f, 0, 0,
+        0, 0, (far + near) * nf, -1,
+        0, 0, (2 * far * near) * nf, 0
+      ]);
+    }
+    function lookAt(eye, center, up) {
+      let zx = eye[0] - center[0], zy = eye[1] - center[1], zz = eye[2] - center[2];
+      let len = Math.hypot(zx, zy, zz);
+      zx /= len; zy /= len; zz /= len;
+
+      let xx = up[1]*zz - up[2]*zy;
+      let xy = up[2]*zx - up[0]*zz;
+      let xz = up[0]*zy - up[1]*zx;
+      len = Math.hypot(xx, xy, xz);
+      xx /= len; xy /= len; xz /= len;
+
+      const yx = zy*xz - zz*xy;
+      const yy = zz*xx - zx*xz;
+      const yz = zx*xy - zy*xx;
+
+      return new Float32Array([
+        xx, yx, zx, 0,
+        xy, yy, zy, 0,
+        xz, yz, zz, 0,
+        -(xx*eye[0] + xy*eye[1] + xz*eye[2]),
+        -(yx*eye[0] + yy*eye[1] + yz*eye[2]),
+        -(zx*eye[0] + zy*eye[1] + zz*eye[2]),
+        1
+      ]);
+    }
+    function normalMatrix3(m) {
+      const a00 = m[0], a01 = m[1], a02 = m[2];
+      const a10 = m[4], a11 = m[5], a12 = m[6];
+      const a20 = m[8], a21 = m[9], a22 = m[10];
+      const b01 = a22*a11 - a12*a21;
+      const b11 = -a22*a10 + a12*a20;
+      const b21 = a21*a10 - a11*a20;
+      let det = a00*b01 + a01*b11 + a02*b21;
+      if (!det) return new Float32Array([1,0,0, 0,1,0, 0,0,1]);
+      det = 1.0 / det;
+      return new Float32Array([
+        b01 * det, (-a22*a01 + a02*a21) * det, (a12*a01 - a02*a11) * det,
+        b11 * det, (a22*a00 - a02*a20) * det, (-a12*a00 + a02*a10) * det,
+        b21 * det, (-a21*a00 + a01*a20) * det, (a11*a00 - a01*a10) * det
+      ]);
+    }
+
+    // =========================================================================
+    // 3. 기본 도형 메시 생성 (Box, Sphere, Cylinder - 상/하단 뚜껑 포함)
+    // =========================================================================
+    function createMesh(data) {
+      const vao = {
+        pos: gl.createBuffer(),
+        norm: gl.createBuffer(),
+        uv: gl.createBuffer(),
+        idx: gl.createBuffer(),
+        count: data.indices.length
+      };
+      gl.bindBuffer(gl.ARRAY_BUFFER, vao.pos);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data.positions), gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vao.norm);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data.normals), gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vao.uv);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data.uvs), gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, vao.idx);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(data.indices), gl.STATIC_DRAW);
+      return vao;
+    }
+
+    function createBoxData() {
+      const p = [
+        -0.5,-0.5, 0.5,  0.5,-0.5, 0.5,  0.5, 0.5, 0.5, -0.5, 0.5, 0.5,
+         0.5,-0.5,-0.5, -0.5,-0.5,-0.5, -0.5, 0.5,-0.5,  0.5, 0.5,-0.5,
+        -0.5, 0.5, 0.5,  0.5, 0.5, 0.5,  0.5, 0.5,-0.5, -0.5, 0.5,-0.5,
+        -0.5,-0.5,-0.5,  0.5,-0.5,-0.5,  0.5,-0.5, 0.5, -0.5,-0.5, 0.5,
+         0.5,-0.5, 0.5,  0.5,-0.5,-0.5,  0.5, 0.5,-0.5,  0.5, 0.5, 0.5,
+        -0.5,-0.5,-0.5, -0.5,-0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5,-0.5,
+      ];
+      const n = [
+        0,0,1, 0,0,1, 0,0,1, 0,0,1,
+        0,0,-1, 0,0,-1, 0,0,-1, 0,0,-1,
+        0,1,0, 0,1,0, 0,1,0, 0,1,0,
+        0,-1,0, 0,-1,0, 0,-1,0, 0,-1,0,
+        1,0,0, 1,0,0, 1,0,0, 1,0,0,
+        -1,0,0, -1,0,0, -1,0,0, -1,0,0,
+      ];
+      const uv = [];
+      const idx = [];
+      for (let i = 0; i < 6; i++) {
+        uv.push(0,0, 1,0, 1,1, 0,1);
+        const o = i * 4;
+        idx.push(o, o+1, o+2, o, o+2, o+3);
+      }
+      return { positions: p, normals: n, uvs: uv, indices: idx };
+    }
+
+    function createSphereData(lat = 18, lon = 24) {
+      const positions = [], normals = [], uvs = [], indices = [];
+      for (let i = 0; i <= lat; i++) {
+        const theta = i * Math.PI / lat;
+        const st = Math.sin(theta), ct = Math.cos(theta);
+        for (let j = 0; j <= lon; j++) {
+          const phi = j * 2 * Math.PI / lon;
+          const x = Math.cos(phi) * st, y = ct, z = Math.sin(phi) * st;
+          positions.push(x * 0.5, y * 0.5, z * 0.5);
+          normals.push(x, y, z);
+          uvs.push(j / lon, i / lat);
+        }
+      }
+      for (let i = 0; i < lat; i++) {
+        for (let j = 0; j < lon; j++) {
+          const a = i * (lon + 1) + j;
+          const b = a + lon + 1;
+          indices.push(a, b, a+1, b, b+1, a+1);
+        }
+      }
+      return { positions, normals, uvs, indices };
+    }
+
+    function createCylinderData(seg = 20) {
+      const positions = [], normals = [], uvs = [], indices = [];
+      for (let i = 0; i <= seg; i++) {
+        const a = (i / seg) * Math.PI * 2;
+        const x = Math.cos(a), z = Math.sin(a);
+        positions.push(x * 0.5, -0.5, z * 0.5, x * 0.5, 0.5, z * 0.5);
+        normals.push(x, 0, z, x, 0, z);
+        uvs.push(i / seg, 0, i / seg, 1);
+      }
+      for (let i = 0; i < seg; i++) {
+        const k = i * 2;
+        indices.push(k, k+1, k+2, k+1, k+3, k+2);
+      }
+      // 윗면 뚜껑
+      const topCenter = positions.length / 3;
+      positions.push(0, 0.5, 0); normals.push(0, 1, 0); uvs.push(0.5, 0.5);
+      for (let i = 0; i <= seg; i++) {
+        const a = (i / seg) * Math.PI * 2;
+        positions.push(Math.cos(a)*0.5, 0.5, Math.sin(a)*0.5);
+        normals.push(0, 1, 0); uvs.push(0.5 + 0.5*Math.cos(a), 0.5 + 0.5*Math.sin(a));
+      }
+      for (let i = 0; i < seg; i++) indices.push(topCenter, topCenter+1+i+1, topCenter+1+i);
+
+      // 아랫면 뚜껑
+      const botCenter = positions.length / 3;
+      positions.push(0, -0.5, 0); normals.push(0, -1, 0); uvs.push(0.5, 0.5);
+      for (let i = 0; i <= seg; i++) {
+        const a = (i / seg) * Math.PI * 2;
+        positions.push(Math.cos(a)*0.5, -0.5, Math.sin(a)*0.5);
+        normals.push(0, -1, 0); uvs.push(0.5 + 0.5*Math.cos(a), 0.5 + 0.5*Math.sin(a));
+      }
+      for (let i = 0; i < seg; i++) indices.push(botCenter, botCenter+1+i, botCenter+1+i+1);
+
+      return { positions, normals, uvs, indices };
+    }
+
+    const boxMesh = createMesh(createBoxData());
+    const sphereMesh = createMesh(createSphereData());
+    const cylMesh = createMesh(createCylinderData());
+
+    // =========================================================================
+    // 4. 절차적 이미지 텍스처 생성 (나무결 볼링 레인 + "That's Life" 백보드 간판)
+    // =========================================================================
+    function createLaneTexture() {
+      const texCanvas = document.createElement('canvas');
+      texCanvas.width = 512;
+      texCanvas.height = 1024;
+      const ctx = texCanvas.getContext('2d');
+
+      const boards = 16;
+      const bw = texCanvas.width / boards;
+      for (let i = 0; i < boards; i++) {
+        const shade = 185 + ((i * 19) % 30);
+        ctx.fillStyle = `rgb(${shade}, ${shade - 45}, ${shade - 105})`;
+        ctx.fillRect(i * bw, 0, bw, texCanvas.height);
+        ctx.strokeStyle = 'rgba(95, 55, 20, 0.28)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(i * bw, 0);
+        ctx.lineTo(i * bw, texCanvas.height);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#222';
+      ctx.fillRect(0, 965, texCanvas.width, 14);
+
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, texCanvas);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      return tex;
+    }
+
+    function createSignTexture() {
+      const c = document.createElement('canvas');
+      c.width = 1024;
+      c.height = 512;
+      const ctx = c.getContext('2d');
+
+      ctx.fillStyle = '#292e3b';
+      ctx.fillRect(0, 0, c.width, c.height);
+
+      ctx.font = 'italic bold 130px Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      ctx.shadowColor = 'rgba(255, 209, 102, 0.55)';
+      ctx.shadowBlur = 18;
+
+      ctx.fillStyle = '#ffd166';
+      ctx.fillText("That's Life", c.width / 2, c.height / 2 + 20);
+
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      return tex;
+    }
+
+    const laneTexture = createLaneTexture();
+    const signTexture = createSignTexture();
+
+    // =========================================================================
+    // 5. 렌더링 헬퍼
+    // =========================================================================
+    function drawMesh(mesh, model, color, opts = {}) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.pos);
+      gl.vertexAttribPointer(loc.aPosition, 3, gl.FLOAT, false, 0, 0);
+      gl.enableVertexAttribArray(loc.aPosition);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.norm);
+      gl.vertexAttribPointer(loc.aNormal, 3, gl.FLOAT, false, 0, 0);
+      gl.enableVertexAttribArray(loc.aNormal);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.uv);
+      gl.vertexAttribPointer(loc.aTexCoord, 2, gl.FLOAT, false, 0, 0);
+      gl.enableVertexAttribArray(loc.aTexCoord);
+
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.idx);
+
+      gl.uniformMatrix4fv(loc.uModel, false, model);
+      gl.uniformMatrix3fv(loc.uNormalMatrix, false, normalMatrix3(model));
+      gl.uniform3fv(loc.uColor, color);
+      gl.uniform1f(loc.uShininess, opts.shininess || 32.0);
+      gl.uniform1f(loc.uSpecularStrength, opts.specular !== undefined ? opts.specular : 0.45);
+      gl.uniform1i(loc.uUseTexture, opts.texture ? 1 : 0);
+      if (opts.texture) {
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, opts.texture);
+        gl.uniform1i(loc.uSampler, 0);
+      }
+      gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
+    }
+
+    // =========================================================================
+    // 6. 게임 상태, 500프레임 점수판 & 연속 투구
+    // =========================================================================
+    const LANE_HALF_W = 1.05;
+    const AIM_MAX_X = 0.95;
+    const BALL_RADIUS = 0.22;
+    const PIN_RADIUS = 0.13;
+    const START_Z = 15.0;
+    const PIN_Z = -15.0;
+    const LANE_LENGTH = 34.0;
+    const LANE_CENTER_Z = -1.0;
+    const HOOK_STRENGTH = 1.25;
+    const TOTAL_FRAMES = 500;
+
+    let pins = [];
+    let ball = {
+      x: 0, y: BALL_RADIUS, z: START_Z,
+      vx: 0, vz: 0,
+      rolling: false, inGutter: false,
+      rotX: 0, rotZ: 0
+    };
+    let aimX = 0;
+    let lastAimX = null;
+    let aimAngle = 6;
+    let spin = 70;
+    let power = 10;
+    let throwNum = 1;
+    let standingBeforeThrow = 10;
+    let totalScore = 0;
+    let currentFrameIdx = 0; // 0 ~ 499
+    let frames = [];
+    let frameRowEls = [];
+    let phase = 'AIM';
+    let sweepTimer = 0;
+    let camMode = 1; // 1: 기본, 2: 공 왼쪽 밀착
+    let neonMode = false;
+    const keys = {};
+
+    const powerEl = document.getElementById('powerText');
+    const spinEl = document.getElementById('spinText');
+    const totalScoreValEl = document.getElementById('totalScoreVal');
+    const frameCountValEl = document.getElementById('frameCountVal');
+    const frameListEl = document.getElementById('frameList');
+    const bgmEl = document.getElementById('bgm');
+
+    function toggleBgm() {
+      if (!bgmEl) return;
+      bgmEl.volume = 0.4;
+      if (bgmEl.paused) {
+        bgmEl.play().catch(() => {});
+      } else {
+        bgmEl.pause();
+      }
+    }
+
+    // 500개 프레임 점수판 DOM 최초 1회 생성
+    function buildScoreboard500() {
+      frames = [];
+      frameRowEls = [];
+      frameListEl.innerHTML = '';
+      const frag = document.createDocumentFragment();
+
+      for (let i = 0; i < TOTAL_FRAMES; i++) {
+        frames.push({ num: i + 1, r1: '', r2: '', total: '' });
+
+        const row = document.createElement('div');
+        row.className = 'frame-row';
+        row.innerHTML = `
+          <div class="frame-num">F${i + 1}</div>
+          <div class="frame-rolls">
+            <span class="r1">&nbsp;</span>
+            <span class="r2">&nbsp;</span>
+          </div>
+          <div class="frame-total">&nbsp;</div>
+        `;
+        frag.appendChild(row);
+        frameRowEls.push({
+          row,
+          r1: row.querySelector('.r1'),
+          r2: row.querySelector('.r2'),
+          total: row.querySelector('.frame-total')
+        });
+      }
+      frameListEl.appendChild(frag);
+      updateScoreboardUI(true);
+    }
+
+    function updateFrameRow(idx) {
+      const f = frames[idx];
+      const els = frameRowEls[idx];
+      if (!f || !els) return;
+      els.r1.innerHTML = f.r1 !== '' ? f.r1 : '&nbsp;';
+      els.r2.innerHTML = f.r2 !== '' ? f.r2 : '&nbsp;';
+      els.total.innerHTML = f.total !== '' ? f.total : '&nbsp;';
+    }
+
+    function updateScoreboardUI(scrollToActive = false) {
+      totalScoreValEl.textContent = totalScore;
+      frameCountValEl.textContent = `${Math.min(currentFrameIdx + 1, TOTAL_FRAMES)} / ${TOTAL_FRAMES}`;
+
+      for (let i = 0; i < TOTAL_FRAMES; i++) {
+        const isActive = (i === currentFrameIdx) && phase !== 'GAMEOVER';
+        frameRowEls[i].row.classList.toggle('active', isActive);
+      }
+
+      if (scrollToActive && frameRowEls[currentFrameIdx]) {
+        frameRowEls[currentFrameIdx].row.scrollIntoView({ block: 'nearest' });
+      }
+    }
+
+    function initPins() {
+      pins = [];
+      const rowSpacing = 0.52;
+      const colSpacing = 0.44;
+      for (let row = 0; row < 4; row++) {
+        const count = row + 1;
+        for (let i = 0; i < count; i++) {
+          const x = (i - (count - 1) / 2) * colSpacing;
+          const z = PIN_Z - row * rowSpacing;
+          pins.push({
+            x, z, vx: 0, vz: 0,
+            standing: true,
+            fallAngle: 0,
+            fallYaw: Math.PI
+          });
+        }
+      }
+      standingBeforeThrow = 10;
+    }
+
+    function setNewRandomStart() {
+      let nextX;
+      do {
+        nextX = (Math.random() * 1.7) - 0.85;
+      } while (lastAimX !== null && Math.abs(nextX - lastAimX) < 0.3);
+      aimX = nextX;
+      lastAimX = nextX;
+    }
+
+    function resetBallToAim() {
+      ball.x = aimX;
+      ball.y = BALL_RADIUS;
+      ball.z = START_Z;
+      ball.vx = 0;
+      ball.vz = 0;
+      ball.rotX = 0;
+      ball.rotZ = 0;
+      ball.rolling = false;
+      ball.inGutter = false;
+    }
+
+    function startNextFrame() {
+      updateFrameRow(currentFrameIdx);
+      if (currentFrameIdx + 1 >= TOTAL_FRAMES) {
+        phase = 'GAMEOVER';
+        updateScoreboardUI(false);
+        return;
+      }
+      currentFrameIdx += 1;
+      initPins();
+      throwNum = 1;
+      setNewRandomStart();
+      resetBallToAim();
+      phase = 'AIM';
+      updateScoreboardUI(true);
+    }
+
+    function countStanding() {
+      return pins.filter(p => p.standing).length;
+    }
+
+    function updateHUD() {
+      powerEl.textContent = `파워: ${power.toFixed(0)}%`;
+      spinEl.textContent = `스핀: ${spin.toFixed(0)}`;
+    }
+
+    function launchBall() {
+      if (phase !== 'AIM') return;
+      phase = 'ROLLING';
+      ball.rolling = true;
+      standingBeforeThrow = countStanding();
+      const rad = aimAngle * Math.PI / 180;
+      const speed = 7.0 + (power / 100) * 8.5;
+      ball.vx = Math.sin(rad) * speed;
+      ball.vz = -Math.cos(rad) * speed;
+    }
+
+    window.addEventListener('keydown', e => {
+      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+        e.preventDefault();
+      }
+      keys[e.code] = true;
+      if (e.code === 'Space') launchBall();
+      if (e.code === 'Digit1') camMode = 1;
+      if (e.code === 'Digit2') camMode = 2;
+      if (e.code === 'KeyL') neonMode = !neonMode;
+      if (e.code === 'KeyM' && !e.repeat) toggleBgm();
+      updateHUD();
+    });
+    window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+    // =========================================================================
+    // 7. 업데이트 루프
+    // =========================================================================
+    let lastTime = performance.now();
+
+    function update(dt) {
+      if (phase === 'AIM') {
+        const moveSpeed = 1.8;
+        if (keys['ArrowLeft'] || keys['KeyA']) aimX = Math.max(-AIM_MAX_X, aimX - moveSpeed * dt);
+        if (keys['ArrowRight'] || keys['KeyD']) aimX = Math.min(AIM_MAX_X, aimX + moveSpeed * dt);
+        if (keys['KeyQ']) aimAngle = Math.max(-20, aimAngle - 35 * dt);
+        if (keys['KeyE']) aimAngle = Math.min(20, aimAngle + 35 * dt);
+        if (keys['ArrowUp'] || keys['KeyW']) power = Math.min(100, power + 45 * dt);
+        if (keys['ArrowDown'] || keys['KeyS']) power = Math.max(40, power - 45 * dt);
+        if (keys['KeyZ']) spin = Math.max(-100, spin - 80 * dt);
+        if (keys['KeyC']) spin = Math.min(100, spin + 80 * dt);
+        ball.x = aimX;
+        updateHUD();
+      }
+
+      if (phase === 'ROLLING') {
+        if (!ball.inGutter) {
+          ball.vx += (spin / 100) * HOOK_STRENGTH * dt;
+        }
+
+        ball.x += ball.vx * dt;
+        ball.z += ball.vz * dt;
+        ball.rotX -= Math.hypot(ball.vx, ball.vz) * dt / BALL_RADIUS;
+        ball.rotZ += (spin / 100) * 14.0 * dt;
+
+        if (Math.abs(ball.x) > LANE_HALF_W && !ball.inGutter) {
+          ball.inGutter = true;
+          ball.vx = 0;
+          ball.x = ball.x > 0 ? 1.32 : -1.32;
+          ball.y = 0.06;
+        }
+
+        // 공-핀 충돌
+        if (!ball.inGutter) {
+          for (const p of pins) {
+            const dx = p.x - ball.x;
+            const dz = p.z - ball.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist < BALL_RADIUS + PIN_RADIUS) {
+              const nx = dx / (dist || 0.001);
+              const nz = dz / (dist || 0.001);
+              p.vx += nx * 5.5 + ball.vx * 0.35;
+              p.vz += nz * 5.5 + ball.vz * 0.35;
+              if (p.standing) {
+                p.standing = false;
+                p.fallYaw = Math.atan2(p.vx, p.vz);
+              }
+            }
+          }
+        }
+
+        // 핀-핀 연쇄 충돌
+        for (let i = 0; i < pins.length; i++) {
+          const a = pins[i];
+          if (Math.hypot(a.vx, a.vz) < 0.25) continue;
+          for (let j = 0; j < pins.length; j++) {
+            if (i === j) continue;
+            const b = pins[j];
+            const dx = b.x - a.x, dz = b.z - a.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist < PIN_RADIUS * 2.4 && b.standing) {
+              b.standing = false;
+              b.vx += (dx / (dist || 0.001)) * 3.8 + a.vx * 0.4;
+              b.vz += (dz / (dist || 0.001)) * 3.8 + a.vz * 0.4;
+              b.fallYaw = Math.atan2(b.vx, b.vz);
+            }
+          }
+        }
+
+        for (const p of pins) {
+          if (!p.standing) {
+            p.x += p.vx * dt;
+            p.z += p.vz * dt;
+            p.vx *= 0.94;
+            p.vz *= 0.94;
+            p.fallAngle = Math.min(Math.PI / 2, p.fallAngle + dt * 5.2);
+          }
+        }
+
+        if (ball.z < -18.0) {
+          phase = 'SWEEP';
+          sweepTimer = 0;
+        }
+      }
+
+      if (phase === 'SWEEP') {
+        sweepTimer += dt;
+        for (const p of pins) {
+          if (!p.standing) {
+            p.x += p.vx * dt; p.z += p.vz * dt;
+            p.vx *= 0.92; p.vz *= 0.92;
+            p.fallAngle = Math.min(Math.PI / 2, p.fallAngle + dt * 5.2);
+          }
+        }
+        if (sweepTimer > 1.25) {
+          const standing = countStanding();
+          const knocked = standingBeforeThrow - standing;
+          const wasGutter = ball.inGutter || knocked === 0;
+          const curFrame = frames[currentFrameIdx];
+          totalScore += knocked;
+
+          if (throwNum === 1) {
+            if (standing === 0) {
+              totalScore += 5;
+              curFrame.r1 = '';
+              curFrame.r2 = 'X';
+              curFrame.total = totalScore;
+              startNextFrame();
+            } else {
+              curFrame.r1 = wasGutter ? 'G' : String(knocked);
+              updateFrameRow(currentFrameIdx);
+              throwNum = 2;
+              pins = pins.filter(p => p.standing);
+              setNewRandomStart();
+              resetBallToAim();
+              phase = 'AIM';
+              updateScoreboardUI(false);
+            }
+          } else {
+            if (standing === 0) {
+              totalScore += 3;
+              curFrame.r2 = '/';
+            } else {
+              curFrame.r2 = wasGutter ? 'G' : String(knocked);
+            }
+            curFrame.total = totalScore;
+            startNextFrame();
+          }
+        }
+      }
+    }
+
+    // =========================================================================
+    // 8. 장면 그리기
+    // =========================================================================
+    function render() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.floor(canvas.clientWidth * dpr);
+      const h = Math.floor(canvas.clientHeight * dpr);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w; canvas.height = h;
+      }
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.enable(gl.DEPTH_TEST);
+
+      if (neonMode) {
+        gl.clearColor(0.03, 0.02, 0.09, 1.0);
+      } else {
+        gl.clearColor(0.08, 0.11, 0.16, 1.0);
+      }
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      const proj = perspective(Math.PI / 4, canvas.width / canvas.height, 0.1, 120.0);
+
+      // 1번: 기본 뒤 시점 / 2번: 공 바로 왼쪽 밀착 추적 시점
+      let eye = [0, 2.2, START_Z + 5.8];
+      let center = [0, 0.3, 4.0];
+      if (camMode === 2) {
+        const sideX = Math.max(-1.52, ball.x - 0.55);
+        eye = [sideX, ball.y + 0.14, ball.z + 0.15];
+        center = [ball.x, ball.y + 0.05, ball.z - 0.6];
+      }
+
+      const view = lookAt(eye, center, [0, 1, 0]);
+      gl.uniformMatrix4fv(loc.uProjection, false, proj);
+      gl.uniformMatrix4fv(loc.uView, false, view);
+      gl.uniform3fv(loc.uViewPos, eye);
+
+      // Phong 조명 설정
+      if (neonMode) {
+        gl.uniform3fv(loc.uLightPos, [0.0, 7.0, -4.0]);
+        gl.uniform3fv(loc.uLightColor, [0.45, 0.85, 1.0]);
+        gl.uniform3fv(loc.uAmbientColor, [0.16, 0.08, 0.24]);
+      } else {
+        gl.uniform3fv(loc.uLightPos, [2.5, 9.0, 2.0]);
+        gl.uniform3fv(loc.uLightColor, [1.0, 0.96, 0.88]);
+        gl.uniform3fv(loc.uAmbientColor, [0.28, 0.28, 0.32]);
+      }
+
+      // (1) 나무결 볼링 레인
+      let m = translate(identity(), 0, -0.1, LANE_CENTER_Z);
+      m = scale(m, LANE_HALF_W * 2, 0.2, LANE_LENGTH);
+      drawMesh(boxMesh, m, [1, 1, 1], { texture: laneTexture, shininess: 48, specular: 1.95 });
+
+      // (2) 좌/우 거터 및 사이드 레일
+      for (const side of [-1, 1]) {
+        m = translate(identity(), side * 1.32, -0.18, LANE_CENTER_Z);
+        m = scale(m, 0.52, 0.14, LANE_LENGTH);
+        drawMesh(boxMesh, m, [0.18, 0.2, 0.24], { shininess: 64, specular: 0.7 });
+
+        m = translate(identity(), side * 1.72, 0.22, LANE_CENTER_Z);
+        m = scale(m, 0.22, 0.85, LANE_LENGTH);
+        drawMesh(boxMesh, m, neonMode ? [0.18, 0.08, 0.35] : [0.28, 0.33, 0.4], { shininess: 20, specular: 0.2 });
+      }
+
+      // (3) 볼링 백보드
+      m = translate(identity(), 0, 1.4, -18.1);
+      m = scale(m, 3.6, 3.0, 0.3);
+      drawMesh(boxMesh, m, neonMode ? [0.09, 0.05, 0.2] : [0.16, 0.18, 0.23], { shininess: 16, specular: 0.15 });
+
+      // (3-1) 백보드 위 "That's Life" 간판
+      m = translate(identity(), 0, 1.35, -17.93);
+      m = scale(m, 3.0, 1.2, 0.02);
+      drawMesh(boxMesh, m, [1, 1, 1], { texture: signTexture, shininess: 12, specular: 0.1 });
+
+      // (4) 계층적 변환 #1: 핀세터 (상단 프레임 -> 스위퍼 바)
+      let setterBase = translate(identity(), 0, 2.3, PIN_Z);
+      let frameM = scale(setterBase, 3.2, 0.25, 0.4);
+      drawMesh(boxMesh, frameM, [0.22, 0.25, 0.3], { shininess: 50, specular: 0.6 });
+
+      const sweepDrop = phase === 'SWEEP' ? Math.sin(Math.min(1, sweepTimer / 1.15) * Math.PI) * 1.9 : 0;
+      let barM = translate(setterBase, 0, -0.35 - sweepDrop, 0.6);
+      barM = scale(barM, 2.3, 0.14, 0.14);
+      drawMesh(boxMesh, barM, neonMode ? [1.0, 0.25, 0.65] : [0.9, 0.65, 0.2], { shininess: 80, specular: 0.8 });
+
+      // 공 앞 각도 표시 화살표 (AIM 단계에서만 표시)
+      if (phase === 'AIM') {
+        let arrowBase = translate(identity(), aimX, 0.04, START_Z);
+        arrowBase = rotateY(arrowBase, -aimAngle * Math.PI / 180);
+
+        let shaft = translate(arrowBase, 0, 0, -1.45);
+        shaft = scale(shaft, 0.12, 0.04, 1.8);
+        drawMesh(boxMesh, shaft, [1.0, 0.85, 0.2], { shininess: 20, specular: 0.2 });
+
+        let leftWing = translate(arrowBase, -0.22, 0, -2.2);
+        leftWing = rotateY(leftWing, -Math.PI / 4);
+        leftWing = scale(leftWing, 0.12, 0.04, 0.65);
+        drawMesh(boxMesh, leftWing, [1.0, 0.85, 0.2], { shininess: 20, specular: 0.2 });
+
+        let rightWing = translate(arrowBase, 0.22, 0, -2.2);
+        rightWing = rotateY(rightWing, Math.PI / 4);
+        rightWing = scale(rightWing, 0.12, 0.04, 0.65);
+        drawMesh(boxMesh, rightWing, [1.0, 0.85, 0.2], { shininess: 20, specular: 0.2 });
+      }
+
+      // (5) 볼링공 (고광택 + 스핀 회전 + 회전 확인용 띠)
+      let ballM = translate(identity(), ball.x, ball.y, ball.z);
+      ballM = rotateZ(ballM, ball.rotZ);
+      ballM = rotateX(ballM, ball.rotX);
+      let bodyM = scale(ballM, BALL_RADIUS * 2, BALL_RADIUS * 2, BALL_RADIUS * 2);
+      drawMesh(sphereMesh, bodyM, neonMode ? [0.1, 0.88, 1.0] : [0.85, 0.18, 0.24], {
+        shininess: 96, specular: 6.00
+      });
+      let bandM = scale(ballM, BALL_RADIUS * 2.04, 0.05, BALL_RADIUS * 2.04);
+      drawMesh(sphereMesh, bandM, [0.98, 0.9, 0.4], {
+        shininess: 80, specular: 0.8
+      });
+
+      // (6) 계층적 변환 #2: 볼링핀 10개 (기준 좌표 -> 몸체 / 빨간 띠 / 머리)
+      for (const p of pins) {
+        const liftY = p.standing ? 0.0 : PIN_RADIUS * 0.95 * Math.sin(p.fallAngle);
+        let pm = translate(identity(), p.x, liftY, p.z);
+        if (!p.standing) {
+          pm = rotateY(pm, p.fallYaw);
+          pm = rotateX(pm, p.fallAngle);
+        }
+        let body = translate(pm, 0, 0.32, 0);
+        body = scale(body, PIN_RADIUS * 1.9, 0.64, PIN_RADIUS * 1.9);
+        drawMesh(cylMesh, body, [0.96, 0.96, 0.94], { shininess: 64, specular: 0.7 });
+
+        let stripe = translate(pm, 0, 0.52, 0);
+        stripe = scale(stripe, PIN_RADIUS * 1.45, 0.09, PIN_RADIUS * 1.45);
+        drawMesh(cylMesh, stripe, [0.9, 0.16, 0.16], { shininess: 64, specular: 0.6 });
+
+        let head = translate(pm, 0, 0.68, 0);
+        head = scale(head, PIN_RADIUS * 1.35, 0.19, PIN_RADIUS * 1.35);
+        drawMesh(sphereMesh, head, [0.98, 0.98, 0.96], { shininess: 72, specular: 0.75 });
+      }
+    }
+
+    function loop(now) {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      update(dt);
+      render();
+      requestAnimationFrame(loop);
+    }
+
+    initPins();
+    buildScoreboard500();
+    setNewRandomStart();
+    resetBallToAim();
+    updateHUD();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
